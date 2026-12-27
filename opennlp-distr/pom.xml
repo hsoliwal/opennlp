@@ -24,7 +24,7 @@
   <parent>
     <groupId>org.apache.opennlp</groupId>
     <artifactId>opennlp</artifactId>
-    <version>3.0.1-SNAPSHOT</version>
+    <version>3.1.0-SNAPSHOT</version>
     <relativePath>../pom.xml</relativePath>
   </parent>
 
@@ -72,6 +72,11 @@
     <dependency>
       <groupId>org.apache.opennlp</groupId>
       <artifactId>opennlp-ml-bayes</artifactId>
+    </dependency>
+    <!-- OpenNLP Core as a single jar for the module path -->
+    <dependency>
+      <groupId>org.apache.opennlp</groupId>
+      <artifactId>opennlp-core-shaded</artifactId>
     </dependency>
     <!-- OpenNLP Toolkit -->
     <dependency>
@@ -178,6 +183,12 @@
                    Right now only javadoc files are too long.
                -->
               <tarLongFileMode>posix</tarLongFileMode>
+              <!-- Reproducible builds: a tar archive stores the owner of each file, which would
+                   otherwise be the user and group that run the build. -->
+              <overrideUid>0</overrideUid>
+              <overrideGid>0</overrideGid>
+              <overrideUserName>root</overrideUserName>
+              <overrideGroupName>root</overrideGroupName>
 
               <finalName>apache-opennlp-${project.version}</finalName>
             </configuration>

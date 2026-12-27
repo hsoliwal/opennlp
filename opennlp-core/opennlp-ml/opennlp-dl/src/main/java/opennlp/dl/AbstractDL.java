@@ -25,17 +25,26 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import opennlp.tools.commons.Internal;
 import opennlp.tools.tokenize.SubwordPiece;
@@ -54,6 +63,11 @@ import opennlp.tools.util.normalizer.CharClass;
  * Base class for OpenNLP deep-learning classes using ONNX Runtime.
  */
 public abstract class AbstractDL implements AutoCloseable {
+
+  private static final Logger logger = LoggerFactory.getLogger(AbstractDL.class);
+
+  /** How long {@link #close()} waits for running inference before it gives up. */
+  private static final long CLOSE_TIMEOUT_SECONDS = 30;
 
   public static final String INPUT_IDS = "input_ids";
   public static final String ATTENTION_MASK = "attention_mask";
@@ -80,11 +94,51 @@ public abstract class AbstractDL implements AutoCloseable {
   private static final String ROBERTA_PAD_TOKEN = "<pad>";
 
   protected final OrtEnvironment env;
+
+  /**
+   * The ONNX session. Subclasses must run it through {@link #withSession(SessionCall)}, so that
+   * {@link #close()} never frees it during a run.
+   */
   protected final OrtSession session;
   protected final SubwordTokenizer tokenizer;
   protected final Map<String, Integer> vocab;
 
+  private final OrtSession.SessionOptions ownedSessionOptions;
+
+  /** Set by the first {@link #close()}, after which new runs are rejected. */
   private final AtomicBoolean closed = new AtomicBoolean();
+
+  /**
+   * Whether the session and its options were freed. Only accessed while the write lock of
+   * {@link #sessionLock} is held, so a {@link #close()} that could not get the lock leaves it
+   * {@code false} and a later call can still free them.
+   */
+  private boolean released;
+
+  /**
+   * Read-locked by every {@link OrtSession#run} call and write-locked by {@link #close()}, so
+   * the native session is never freed while a run is still using it.
+   */
+  private final ReentrantReadWriteLock sessionLock = new ReentrantReadWriteLock();
+
+  /**
+   * A unit of work that uses the ONNX session, see {@link #withSession(SessionCall)}.
+   *
+   * @param <T> The type of the result.
+   */
+  @FunctionalInterface
+  @Internal(since = "3.1.0")
+  protected interface SessionCall<T> {
+
+    /**
+     * Uses the session.
+     *
+     * @param session The ONNX session.
+     * @return The result.
+     * @throws OrtException Thrown if the session fails.
+     */
+    T call(OrtSession session) throws OrtException;
+  }
 
   /**
    * A half-open range of token indices covered by one chunk.
@@ -152,11 +206,20 @@ public abstract class AbstractDL implements AutoCloseable {
    * @param vocabulary The vocabulary file matching the model.
    * @param sessionOptions The session options (e.g. CUDA execution provider); build with
    *     {@link #sessionOptions(InferenceOptions)} when honoring {@link InferenceOptions}.
+   *     This instance owns them: they stay open until {@link #close()} closes the session
+   *     and then the options. The caller must not close or reuse them. If construction fails,
+   *     the options are closed before the exception is thrown.
    * @param lowerCase {@code true} for uncased models (lower casing and accent stripping
    *     during tokenization), {@code false} for cased models. A {@code tokenizer.json} that
    *     sets {@code normalizer.lowercase} must agree with it.
    *
    * @throws OrtException Thrown if the {@code model} cannot be loaded.
+   * @throws UnsatisfiedLinkError Thrown if ONNX Runtime's native library cannot be loaded. If
+   *     the classpath bundles no ONNX Runtime native library for the detected operating system
+   *     and architecture, the error names them and points to the ONNX Runtime platforms section
+   *     of the manual, followed by the loader error, which is also its cause.
+   * @throws NoClassDefFoundError Thrown if ONNX Runtime's static initialization failed, in this
+   *     or an earlier call, with the same guidance on a platform the classpath does not bundle.
    * @throws IOException Thrown if the {@code model} or {@code vocabulary} cannot be read.
    * @throws InvalidFormatException Thrown if a JSON {@code vocabulary} is malformed, has an
    *     unsupported layout, or sets {@code normalizer.lowercase} to the other value than
@@ -168,12 +231,12 @@ public abstract class AbstractDL implements AutoCloseable {
   protected AbstractDL(final File model, final File vocabulary,
                        final OrtSession.SessionOptions sessionOptions, final boolean lowerCase)
       throws IOException, OrtException {
-    ParamChecks.requireNonNullArg(model, "model");
-    ParamChecks.requireNonNullArg(vocabulary, "vocabulary");
     ParamChecks.requireNonNullArg(sessionOptions, "sessionOptions");
-    this.env = OrtEnvironment.getEnvironment();
-    // try-with-resources closes the session options once the session has consumed them.
-    try (sessionOptions) {
+    this.ownedSessionOptions = sessionOptions;
+    try {
+      ParamChecks.requireNonNullArg(model, "model");
+      ParamChecks.requireNonNullArg(vocabulary, "vocabulary");
+      this.env = initializeNative(OrtEnvironment::getEnvironment);
       final OrtSession createdSession = env.createSession(model.getPath(), sessionOptions);
       try {
         final Vocabulary loaded = readVocabFile(vocabulary);
@@ -191,6 +254,14 @@ public abstract class AbstractDL implements AutoCloseable {
         throw e;
       }
       this.session = createdSession;
+    } catch (IOException | RuntimeException | OrtException e) {
+      // This instance is never returned, so close() will not run.
+      try {
+        ownedSessionOptions.close();
+      } catch (RuntimeException suppressed) {
+        e.addSuppressed(suppressed);
+      }
+      throw e;
     }
   }
 
@@ -202,6 +273,7 @@ public abstract class AbstractDL implements AutoCloseable {
    *
    * @param env The ONNX environment, or {@code null} in tests.
    * @param session The ONNX session, or {@code null} in tests that do not run inference.
+   *     No session options are owned.
    * @param vocab The vocabulary used by the tokenizer.
    * @param lowerCase {@code true} for uncased models, {@code false} for cased models.
    */
@@ -209,6 +281,7 @@ public abstract class AbstractDL implements AutoCloseable {
                        final Map<String, Integer> vocab, final boolean lowerCase) {
     this.env = env;
     this.session = session;
+    this.ownedSessionOptions = null;
     this.vocab = vocab;
     this.tokenizer = createWordpieceEncoder(vocab, lowerCase);
   }
@@ -217,7 +290,7 @@ public abstract class AbstractDL implements AutoCloseable {
    * Builds ONNX session options from the given {@link InferenceOptions}, enabling the CUDA
    * execution provider on the configured device when GPU inference is requested.
    *
-   * @param inferenceOptions The inference options to read the GPU configuration from.
+   * @param inferenceOptions The inference options to read the GPU and thread configuration from.
    * @return The configured session options.
    *
    * @throws OrtException Thrown if the CUDA execution provider cannot be added: the ONNX Runtime
@@ -227,6 +300,12 @@ public abstract class AbstractDL implements AutoCloseable {
    * @throws IllegalArgumentException Thrown if {@code inferenceOptions} is {@code null}, its
    *     split sizes are invalid, see {@link #validateSplitOptions(int, int)}, or it requests a GPU
    *     with a negative device id.
+   * @throws UnsatisfiedLinkError Thrown if ONNX Runtime's native library cannot be loaded. If
+   *     the classpath bundles no ONNX Runtime native library for the detected operating system
+   *     and architecture, the error names them and points to the ONNX Runtime platforms section
+   *     of the manual, followed by the loader error, which is also its cause.
+   * @throws NoClassDefFoundError Thrown if ONNX Runtime's static initialization failed, in this
+   *     or an earlier call, with the same guidance on a platform the classpath does not bundle.
    */
   protected static OrtSession.SessionOptions sessionOptions(final InferenceOptions inferenceOptions)
       throws OrtException {
@@ -235,18 +314,157 @@ public abstract class AbstractDL implements AutoCloseable {
     if (inferenceOptions.isGpu()) {
       ParamChecks.requireNonNegative(inferenceOptions.getGpuDeviceId(), "gpuDeviceId");
     }
-    final OrtSession.SessionOptions sessionOptions = new OrtSession.SessionOptions();
-    if (inferenceOptions.isGpu()) {
-      try {
+    final OrtSession.SessionOptions sessionOptions =
+        initializeNative(OrtSession.SessionOptions::new);
+    try {
+      if (inferenceOptions.getIntraOpNumThreads() > 0) {
+        sessionOptions.setIntraOpNumThreads(inferenceOptions.getIntraOpNumThreads());
+      }
+      if (inferenceOptions.isGpu()) {
         // addCUDA needs ONNX Runtime's default logger, which exists once an environment does.
         OrtEnvironment.getEnvironment();
         sessionOptions.addCUDA(inferenceOptions.getGpuDeviceId());
-      } catch (OrtException | RuntimeException e) {
-        sessionOptions.close();
-        throw e;
       }
+    } catch (OrtException | RuntimeException e) {
+      sessionOptions.close();
+      throw e;
     }
     return sessionOptions;
+  }
+
+  /**
+   * Runs an ONNX Runtime operation that may load the native library, adding platform guidance
+   * when it fails on a platform the classpath bundles no native library for.
+   *
+   * @param nativeOperation The operation to run.
+   * @param <T> The result type.
+   * @return The operation result.
+   * @throws UnsatisfiedLinkError Thrown if the native library cannot be loaded.
+   * @throws NoClassDefFoundError Thrown if ONNX Runtime's static initialization failed.
+   */
+  private static <T> T initializeNative(final Supplier<T> nativeOperation) {
+    return initializeNative(nativeOperation,
+        System.getProperty("os.name"), System.getProperty("os.arch"));
+  }
+
+  /**
+   * Runs an ONNX Runtime operation, using the given platform for the failure guidance. An
+   * error on a platform the classpath bundles a native library for is rethrown unchanged,
+   * because its message, such as a missing system library, is the useful one. On other
+   * platforms the guidance is followed by the original message, so the reason a library
+   * given through {@code onnxruntime.native.path} or {@code java.library.path} failed
+   * stays visible. Package-private for tests.
+   *
+   * @param nativeOperation The operation to run.
+   * @param osName The operating system name, as in the {@code os.name} system property.
+   * @param architecture The processor architecture, as in the {@code os.arch} system property.
+   * @param <T> The result type.
+   * @return The operation result.
+   * @throws UnsatisfiedLinkError Thrown if the native library cannot be loaded.
+   * @throws NoClassDefFoundError Thrown if ONNX Runtime's static initialization failed. On a
+   *     bundled platform the first failure surfaces as the original
+   *     {@link ExceptionInInitializerError}.
+   */
+  static <T> T initializeNative(final Supplier<T> nativeOperation, final String osName,
+                                final String architecture) {
+    try {
+      return nativeOperation.get();
+    } catch (UnsatisfiedLinkError e) {
+      if (bundlesNativeLibrary(osName, architecture)) {
+        throw e;
+      }
+      throw withCause(
+          new UnsatisfiedLinkError(unbundledPlatformMessage(osName, architecture, e)), e);
+    } catch (ExceptionInInitializerError | NoClassDefFoundError e) {
+      if (!isFailedInitialization(e) || bundlesNativeLibrary(osName, architecture)) {
+        throw e;
+      }
+      throw withCause(
+          new NoClassDefFoundError(unbundledPlatformMessage(osName, architecture, e)), e);
+    }
+  }
+
+  /**
+   * Tells whether an error, or one of its causes, reports a failed static initializer or
+   * native library load, as opposed to a class that is missing from the classpath.
+   *
+   * @param error The error to inspect.
+   * @return {@code true} if the cause chain holds an {@link ExceptionInInitializerError} or an
+   *     {@link UnsatisfiedLinkError}.
+   */
+  private static boolean isFailedInitialization(final Throwable error) {
+    final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Throwable t = error; t != null && seen.add(t); t = t.getCause()) {
+      if (t instanceof ExceptionInInitializerError || t instanceof UnsatisfiedLinkError) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Tells whether the classpath holds the ONNX Runtime JNI library for a platform, at the
+   * resource path ONNX Runtime extracts it from. The operating system and architecture names
+   * are mapped to the names of the platform directories in the ONNX Runtime jars.
+   * Package-private for tests.
+   *
+   * @param osName The operating system name, as in the {@code os.name} system property.
+   * @param architecture The processor architecture, as in the {@code os.arch} system property.
+   * @return {@code true} if the classpath bundles the JNI library for the platform.
+   */
+  static boolean bundlesNativeLibrary(final String osName, final String architecture) {
+    if (osName == null || architecture == null) {
+      return false;
+    }
+    final String os = StringUtil.toLowerCase(osName);
+    final String library;
+    final String platform;
+    if (os.contains("mac") || os.contains("darwin")) {
+      platform = "osx";
+      library = "libonnxruntime4j_jni.dylib";
+    } else if (os.startsWith("win")) {
+      platform = "win";
+      library = "onnxruntime4j_jni.dll";
+    } else if (os.contains("nux")) {
+      platform = "linux";
+      library = "libonnxruntime4j_jni.so";
+    } else {
+      return false;
+    }
+    String arch = StringUtil.toLowerCase(architecture);
+    if (arch.equals("amd64") || arch.equals("x86_64")) {
+      arch = "x64";
+    }
+    return OrtEnvironment.class.getResource(
+        "/ai/onnxruntime/native/" + platform + "-" + arch + "/" + library) != null;
+  }
+
+  /**
+   * Builds the guidance for a platform the classpath bundles no native library for.
+   *
+   * @param osName The operating system name.
+   * @param architecture The processor architecture.
+   * @param cause The original error.
+   * @return The diagnostic message, followed by the original error.
+   */
+  private static String unbundledPlatformMessage(final String osName, final String architecture,
+                                                 final Throwable cause) {
+    return "The ONNX Runtime on the classpath has no native library for " + osName + "/"
+        + architecture + "; see ONNX Runtime platforms in the Apache OpenNLP manual for the "
+        + "platforms opennlp-dl and opennlp-dl-gpu run on. Original error: " + cause;
+  }
+
+  /**
+   * Sets the cause of a new error.
+   *
+   * @param error The new error.
+   * @param cause The error it replaces.
+   * @param <E> The error type.
+   * @return The {@code error}.
+   */
+  private static <E extends Error> E withCause(final E error, final Throwable cause) {
+    error.initCause(cause);
+    return error;
   }
 
   /**
@@ -506,14 +724,40 @@ public abstract class AbstractDL implements AutoCloseable {
       if (settings.includeTokenTypeIds()) {
         inputs.put(TOKEN_TYPE_IDS, tensor(tokens.types()));
       }
-      // getValue() copies the tensor into Java arrays, so the result can be closed safely.
-      try (OrtSession.Result result = session.run(inputs)) {
-        return result.get(0).getValue();
-      }
+      return withSession(s -> {
+        // getValue() copies the tensor into Java arrays, so the result can be closed safely.
+        try (OrtSession.Result result = s.run(inputs)) {
+          return result.get(0).getValue();
+        }
+      });
     } catch (OrtException | RuntimeException ex) {
       throw new IllegalStateException("Unable to run the ONNX model: " + ex.getMessage(), ex);
     } finally {
       inputs.values().forEach(OnnxTensor::close);
+    }
+  }
+
+  /**
+   * Runs a unit of work against the ONNX session. {@link #close()} waits for the work to finish
+   * before it frees the session, so every {@link OrtSession#run} must go through this method.
+   *
+   * @param call The work to run.
+   * @param <T> The type of the result.
+   * @return The result of {@code call}.
+   * @throws IllegalStateException Thrown if this instance is closed.
+   * @throws OrtException Thrown if {@code call} throws it.
+   */
+  @Internal(since = "3.1.0")
+  protected final <T> T withSession(final SessionCall<T> call) throws OrtException {
+    final Lock lock = sessionLock.readLock();
+    lock.lock();
+    try {
+      if (closed.get()) {
+        throw new IllegalStateException("The ONNX session is closed.");
+      }
+      return call.call(session);
+    } finally {
+      lock.unlock();
     }
   }
 
@@ -942,23 +1186,98 @@ public abstract class AbstractDL implements AutoCloseable {
   }
 
   /**
-   * Closes the ONNX {@link OrtSession} owned by this instance.
+   * Closes the ONNX {@link OrtSession} owned by this instance, then the
+   * {@link OrtSession.SessionOptions} that session was created with.
    *
    * <p>The {@link OrtEnvironment} is deliberately <b>not</b> closed:
    * {@link OrtEnvironment#getEnvironment()} returns a process-wide singleton shared by
    * every deep-learning component, so closing it here would tear down the environment
    * other live components still depend on.</p>
    *
-   * <p>This method is idempotent: calling {@code close()} more than once, or calling it on
-   * a never-used but successfully constructed instance, is a no-op after the first successful
-   * close attempt. The underlying {@link OrtSession#close()} is only invoked once.</p>
+   * <p>This method is idempotent: once the session and its options are freed, calling
+   * {@code close()} again is a no-op. {@link OrtSession#close()} and
+   * {@link OrtSession.SessionOptions#close()} are only invoked once, the session first.
+   * ONNX Runtime requires the options to stay open until every session created with them
+   * is closed.</p>
    *
-   * @throws OrtException Thrown if the close attempt fails in the native layer.
+   * <p>Inference that is already running when this method is called finishes first, and
+   * inference started afterwards fails with an {@link IllegalStateException}. If running
+   * inference does not finish within {@value #CLOSE_TIMEOUT_SECONDS} seconds, or the waiting
+   * thread is interrupted, the session and its options are left open and a warning is logged,
+   * because freeing the session during a run can crash the JVM. Calling {@code close()} again
+   * once the run has finished frees them.</p>
+   *
+   * @throws OrtException Thrown if closing the session fails in the native layer. Closing
+   *     the session options is still attempted. If that also fails, the options exception
+   *     is attached with {@link Throwable#addSuppressed(Throwable)}.
+   * @throws RuntimeException Thrown if closing the session fails with an unchecked
+   *     exception. That exception is rethrown, and a failure from closing the session
+   *     options is attached with {@link Throwable#addSuppressed(Throwable)}. Also thrown
+   *     if closing the session options fails and closing the session did not.
    */
   @Override
   public void close() throws OrtException {
-    if (closed.compareAndSet(false, true) && session != null) {
+    closed.set(true);
+    final Lock lock = sessionLock.writeLock();
+    try {
+      if (!lock.tryLock(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+        // The options must stay open while the session is, so neither is closed.
+        logger.warn("Inference was still running after {} s; the ONNX session is left open.",
+            CLOSE_TIMEOUT_SECONDS);
+        return;
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      logger.warn("Interrupted while waiting for inference to finish; "
+          + "the ONNX session is left open.");
+      return;
+    }
+    try {
+      if (released) {
+        return;
+      }
+      released = true;
+      Exception sessionFailure = null;
+      try {
+        closeOwnedSession();
+      } catch (OrtException | RuntimeException failure) {
+        sessionFailure = failure;
+      }
+      try {
+        closeOwnedSessionOptions();
+      } catch (RuntimeException optionsFailure) {
+        if (sessionFailure != null) {
+          sessionFailure.addSuppressed(optionsFailure);
+        } else {
+          sessionFailure = optionsFailure;
+        }
+      }
+      if (sessionFailure instanceof OrtException ortException) {
+        throw ortException;
+      }
+      if (sessionFailure instanceof RuntimeException runtimeException) {
+        throw runtimeException;
+      }
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /**
+   * Closes the ONNX session owned by this instance.
+   *
+   * @throws OrtException Thrown if closing the session fails in the native layer.
+   */
+  private void closeOwnedSession() throws OrtException {
+    if (session != null) {
       session.close();
+    }
+  }
+
+  /** Closes the session options owned by this instance. */
+  private void closeOwnedSessionOptions() {
+    if (ownedSessionOptions != null) {
+      ownedSessionOptions.close();
     }
   }
 

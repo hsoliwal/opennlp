@@ -34,6 +34,7 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -254,7 +255,7 @@ public abstract class BaseModel implements ArtifactProvider, Serializable {
     int MODEL_BUFFER_SIZE_LIMIT = Integer.MAX_VALUE;
     in.mark(MODEL_BUFFER_SIZE_LIMIT);
 
-    try (final ZipInputStream zip = new ZipInputStream(in)) {
+    try (final ZipInputStream zip = new BoundedZipInputStream(in)) {
 
       // The model package can contain artifacts which are serialized with 3rd party
       // serializers which are configured in the manifest file. To be able to load
@@ -335,7 +336,7 @@ public abstract class BaseModel implements ArtifactProvider, Serializable {
   private void finishLoadingArtifacts(InputStream in)
       throws IOException {
 
-    try (final ZipInputStream zip = new ZipInputStream(in)) {
+    try (final ZipInputStream zip = new BoundedZipInputStream(in)) {
       Map<String, Object> artifactMap = new HashMap<>();
 
       ZipEntry entry;
@@ -611,9 +612,16 @@ public abstract class BaseModel implements ArtifactProvider, Serializable {
       }
     }
 
+    // The manifest is written first, so that its metadata can be read without reading the other entries.
+    final Map<String, Object> artifacts = new LinkedHashMap<>();
+    if (artifactMap.containsKey(MANIFEST_ENTRY)) {
+      artifacts.put(MANIFEST_ENTRY, artifactMap.get(MANIFEST_ENTRY));
+    }
+    artifacts.putAll(artifactMap);
+
     ZipOutputStream zip = new ZipOutputStream(out);
 
-    for (Entry<String, Object> entry : artifactMap.entrySet()) {
+    for (Entry<String, Object> entry : artifacts.entrySet()) {
       String name = entry.getKey();
       zip.putNextEntry(new ZipEntry(name));
 
