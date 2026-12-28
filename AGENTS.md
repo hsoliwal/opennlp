@@ -84,7 +84,8 @@ the same rules.
 - `opennlp-core`: `opennlp-runtime` (the components), `opennlp-ml` (the shared
   `opennlp-ml-commons` plus the maxent, perceptron, naive Bayes and libsvm
   implementations, and `opennlp-dl` and `opennlp-dl-gpu` for ONNX models),
-  `opennlp-formats`, `opennlp-cli` and `opennlp-model-resolver`.
+  `opennlp-formats`, `opennlp-cli`, `opennlp-model-resolver` and
+  `opennlp-core-shaded` (a single jar for the module path).
 - `opennlp-tools`: the end-user toolkit that bundles the core modules.
 - `opennlp-extensions`: Morfologik, spell checking and UIMA.
 - `opennlp-docs`: the manual in DocBook (`src/docbkx`).
@@ -102,10 +103,10 @@ In short:
   the output to be contributed under the Apache License.
 - Never include third-party code or data without a compatible license.
 - Disclose AI help in the commit message. The ASF recommends naming the tool;
-  OpenNLP requires this form of it: a `Co-authored-by:` trailer naming the tool
+  OpenNLP requires this form of it: a `Generated-by:` trailer naming the tool
   and its version and the model and its version, for example
-  `Co-authored-by: ExampleCoder 2.1.0 (example-model 4.5) <coder@example.com>`.
-  GitHub only recognizes the trailer with an e-mail address.
+  `Generated-by: ExampleCoder 2.1.0 (example-model 4.5)`.
+  Do not use `Co-authored-by:` for AI tools: a tool is not an author.
   The human is the author and signs off the commit (`git commit -s`).
 - An agent may edit, build and commit locally. It should not push, open pull
   requests, file issues, post comments or reply to reviewers on its own, only
