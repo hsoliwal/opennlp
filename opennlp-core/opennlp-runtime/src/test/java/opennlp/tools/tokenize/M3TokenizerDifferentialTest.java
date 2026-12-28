@@ -37,7 +37,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import opennlp.tools.ResetWhitespaceMode;
-
 import opennlp.tools.util.Span;
 import opennlp.tools.util.WhitespaceMode;
 
