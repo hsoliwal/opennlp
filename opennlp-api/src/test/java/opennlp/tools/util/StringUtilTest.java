@@ -113,6 +113,31 @@ public class StringUtilTest {
     Assertions.assertEquals("ab", StringUtil.decodeShortestEditScript("ab", "O"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"D0s", "D1s", "I1x", "I0aD1s"})
+  void testPredictedEditCannotSplitSurrogatePair(String prediction) {
+    String token = "a" + cp(GRINNING_FACE);
+    Assertions.assertEquals(token, StringUtil.decodeShortestEditScript(token, prediction));
+  }
+
+  @Test
+  void testPredictedEditFromAnotherToken() {
+    String prediction = StringUtil.getShortestEditScript("cars", "car");
+    String token = "a" + cp(DESERET_SMALL_BEE);
+    Assertions.assertEquals(token, StringUtil.decodeShortestEditScript(token, prediction));
+    Assertions.assertEquals("car", StringUtil.decodeShortestEditScript("cars", prediction));
+  }
+
+  @Test
+  void testCompleteEditCanInsertAndDeleteSupplementaryCharacter() {
+    String token = "x".repeat(10);
+    String target = cp(GRINNING_FACE) + token;
+    String insert = StringUtil.getShortestEditScript(token, target);
+    String delete = StringUtil.getShortestEditScript(target, token);
+    Assertions.assertEquals(target, StringUtil.decodeShortestEditScript(token, insert));
+    Assertions.assertEquals(token, StringUtil.decodeShortestEditScript(target, delete));
+  }
+
   @Test
   void testLevenshteinEmptyPrefixes() {
     String word = "a" + cp(GRINNING_FACE);
