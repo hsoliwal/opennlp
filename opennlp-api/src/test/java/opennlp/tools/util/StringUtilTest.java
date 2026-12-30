@@ -80,6 +80,28 @@ public class StringUtilTest {
     return new String(codePoints, 0, codePoints.length);
   }
 
+  @Test
+  void testLevenshteinEmptyPrefixes() {
+    String word = "a" + cp(GRINNING_FACE);
+    int[][] insertions = StringUtil.levenshteinDistance("", word);
+    int[][] deletions = StringUtil.levenshteinDistance(word, "");
+    Assertions.assertArrayEquals(new int[] {0, 1, 2, 3}, insertions[0]);
+    for (int i = 0; i <= word.length(); i++) {
+      Assertions.assertArrayEquals(new int[] {i}, deletions[i]);
+    }
+    Assertions.assertEquals(0, StringUtil.levenshteinDistance("", "")[0][0]);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "abcdefghij", "abcdefghijk", "012345678901"})
+  void testEditScriptWithEmptyEndpoint(String word) {
+    String insertions = StringUtil.getShortestEditScript("", word);
+    String deletions = StringUtil.getShortestEditScript(word, "");
+    Assertions.assertEquals(word.length() * 3, deletions.length());
+    Assertions.assertEquals("", StringUtil.decodeShortestEditScript(word, deletions));
+    Assertions.assertEquals(word, StringUtil.decodeShortestEditScript("", insertions));
+  }
+
   // -------------------------------------------------------------------------
   // isWhitespace / isUnicodeWhitespace
   // -------------------------------------------------------------------------
@@ -577,6 +599,7 @@ public class StringUtilTest {
 
   @Test
   void testSplitOnWhitespaceFollowsTheWhitespaceMode() {
+    WhitespaceMode.setActive(WhitespaceMode.UNICODE);
     // U+0085 has the White_Space property but is not Character.isWhitespace; U+001C is the
     // reverse. The mode-aware split follows the active mode, the Unicode split does not.
     final String withNel = "a\u0085b";
@@ -591,6 +614,7 @@ public class StringUtilTest {
 
   @Test
   void testSplitOnWhitespaceAgreesWithTheUnicodeSplitInCurrentMode() {
+    WhitespaceMode.setActive(WhitespaceMode.UNICODE);
     final String input = " t0\u2003t1\u0085t2 \u3000 t3\uD801\uDC12 ";
     Assertions.assertArrayEquals(StringUtil.splitOnUnicodeWhitespace(input),
         StringUtil.splitOnWhitespace(input));

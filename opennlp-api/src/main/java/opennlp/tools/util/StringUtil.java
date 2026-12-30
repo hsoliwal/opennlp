@@ -682,6 +682,8 @@ public class StringUtil {
 
   /**
    * Computes the <i>Levenshtein</i> distance of two strings in a matrix.
+   * Row zero counts insertions and column zero counts deletions, even when
+   * one input is empty. Each step operates on one UTF-16 code unit.
    * <p>
    * Based on this
    * <a href="https://en.wikipedia.org/wiki/Levenshtein_distance#Computing_Levenshtein_distance">
@@ -698,12 +700,6 @@ public class StringUtil {
     int cost;
     int[][] distance = new int[wordLength + 1][lemmaLength + 1];
 
-    if (wordLength == 0) {
-      return distance;
-    }
-    if (lemmaLength == 0) {
-      return distance;
-    }
     //fill in the rows of column 0
     for (int i = 0; i <= wordLength; i++) {
       distance[i][0] = i;
@@ -746,6 +742,14 @@ public class StringUtil {
 
     int wordFormLength = n - 1;
     int lemmaLength = m - 1;
+    // The decoder reads a single digit per index. To delete an entire word
+    // longer than ten code units, remove the first remaining unit each time.
+    if (lemmaLength == 0 && wordFormLength > 10) {
+      for (int i = 0; i < wordFormLength; i++) {
+        permutations.append("D0").append(wordForm.charAt(i));
+      }
+      return;
+    }
     while (true) {
 
       if (distance[wordFormLength][lemmaLength] == 0) {
