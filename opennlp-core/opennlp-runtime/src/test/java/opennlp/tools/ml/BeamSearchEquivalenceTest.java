@@ -137,9 +137,9 @@ public class BeamSearchEquivalenceTest {
    * PriorityQueue over {@link Sequence}, per-candidate
    * {@code new Sequence(top, out, scores[p])} copies, tempScores sort/min, the
    * {@code next.isEmpty()} advance-all-valid fallback, the queue swap, and the winner
-   * removal order. The cache path (a {@code Cache<String[], double[]>} exactly like the
-   * per-thread one in {@link BeamSearch}) is used when {@code cacheSize > 0}; otherwise
-   * the uncached eval path is taken.
+   * removal order. The reference uses the original identity cache for the stable,
+   * interned context arrays produced by {@link SeededContextGenerator} when
+   * {@code cacheSize > 0}. The uncached path evaluates the model directly.
    */
   static <T> Sequence[] referenceBestSequences(
       final int numSequences, final T[] sequence, final Object[] additionalContext,
