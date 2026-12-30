@@ -259,7 +259,8 @@ public class Span implements Comparable<Span>, Serializable {
   /**
    * @param text The {@link CharSequence text} to analyze.
    *
-   * @return A copy of this {@link Span} with leading and trailing white spaces removed,
+   * @return A copy of this {@link Span} with its type and probability preserved and
+   *         leading and trailing white spaces removed,
    *         or the same object if already trimmed.
    */
   public Span trim(CharSequence text) {
@@ -278,9 +279,9 @@ public class Span implements Comparable<Span>, Serializable {
     if (newStartOffset == getStart() && newEndOffset == getEnd()) {
       return this;
     } else if (newStartOffset > newEndOffset) {
-      return new Span(getStart(), getStart(), getType());
+      return new Span(getStart(), getStart(), getType(), getProb());
     } else {
-      return new Span(newStartOffset, newEndOffset, getType());
+      return new Span(newStartOffset, newEndOffset, getType(), getProb());
     }
   }
 
