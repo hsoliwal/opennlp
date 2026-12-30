@@ -145,7 +145,7 @@ public class Span implements Comparable<Span>, Serializable {
   }
 
   /**
-   * @return Retrieves the start of a {@link Span}. Guaranteed to be greater than {@code 0}.
+   * @return Retrieves the start of a {@link Span}. This value may be zero.
    */
   public int getStart() {
     return start;
@@ -156,7 +156,7 @@ public class Span implements Comparable<Span>, Serializable {
    * that the returned index is one past the actual end of the span in the
    * text, or the first element past the end of the span.
    *
-   * @return Retrieves the end of a {@link Span}. Guaranteed to be greater than {@code 0}.
+   * @return Retrieves the end of a {@link Span}. This value may be zero.
    */
   public int getEnd() {
     return end;
@@ -170,7 +170,7 @@ public class Span implements Comparable<Span>, Serializable {
   }
 
   /**
-   * @return Returns the length of a {@link Span}. Guaranteed to be greater than {@code 0}.
+   * @return Returns the length of a {@link Span}. This value may be zero.
    */
   public int length() {
     return end - start;
@@ -259,7 +259,8 @@ public class Span implements Comparable<Span>, Serializable {
   /**
    * @param text The {@link CharSequence text} to analyze.
    *
-   * @return A copy of this {@link Span} with leading and trailing white spaces removed,
+   * @return A copy of this {@link Span} with its type and probability preserved and
+   *         leading and trailing white spaces removed,
    *         or the same object if already trimmed.
    */
   public Span trim(CharSequence text) {
@@ -278,9 +279,9 @@ public class Span implements Comparable<Span>, Serializable {
     if (newStartOffset == getStart() && newEndOffset == getEnd()) {
       return this;
     } else if (newStartOffset > newEndOffset) {
-      return new Span(getStart(), getStart(), getType());
+      return new Span(getStart(), getStart(), getType(), getProb());
     } else {
-      return new Span(newStartOffset, newEndOffset, getType());
+      return new Span(newStartOffset, newEndOffset, getType(), getProb());
     }
   }
 

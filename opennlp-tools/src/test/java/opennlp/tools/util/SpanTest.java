@@ -297,6 +297,37 @@ public class SpanTest {
   }
 
   @Test
+  void testScoredEmptySpanConvertsToEmptyText() {
+    Span empty = new Span(0, 1, "tag", 0.625).trim(" ");
+    Assertions.assertEquals(0, empty.getStart());
+    Assertions.assertEquals(0, empty.getEnd());
+    Assertions.assertEquals(0, empty.length());
+    Assertions.assertEquals("tag", empty.getType());
+    Span[] spans = {empty};
+    Assertions.assertArrayEquals(new String[]{""}, Span.spansToStrings(spans, " "));
+    Assertions.assertArrayEquals(new String[]{""}, Span.spansToStrings(spans, new String[]{" "}));
+    Assertions.assertEquals(0.625, empty.getProb());
+  }
+
+  @Test
+  void testTrimPreservesProbability() {
+    Span original = new Span(1, 6, "tag", 0.875);
+    Span result = original.trim("x abc y");
+    Assertions.assertEquals(new Span(2, 5, "tag"), result);
+    Assertions.assertEquals(0.875, result.getProb());
+    Assertions.assertSame(result, result.trim("x abc y"));
+  }
+
+  @Test
+  void testTrimWhitespacePreservesProbability() {
+    Span original = new Span(1, 3, 0.625);
+    Span result = original.trim("x  y");
+    Assertions.assertEquals(new Span(1, 1), result);
+    Assertions.assertEquals(0.625, result.getProb());
+    Assertions.assertSame(result, result.trim("x  y"));
+  }
+
+  @Test
   void testTrim() {
     String string1 = "  12 34  ";
     Span span1 = new Span(0, string1.length());
