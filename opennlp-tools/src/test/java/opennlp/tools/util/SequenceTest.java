@@ -17,6 +17,9 @@
 
 package opennlp.tools.util;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -117,6 +120,39 @@ public class SequenceTest {
             () -> sequence.getProb(-1));
     Assertions.assertThrows(IndexOutOfBoundsException.class,
             () -> sequence.getProb(sequence.getSize() + 1));
+  }
+
+  @Test
+  void testAppendAfterListConstruction() {
+    final Sequence sequence = new Sequence(List.of("A", "B"));
+    sequence.add("C", 0.5d);
+
+    Assertions.assertEquals(List.of("A", "B", "C"), sequence.getOutcomes());
+    Assertions.assertArrayEquals(new double[] {1d, 1d, 0.5d}, sequence.getProbs());
+    Assertions.assertEquals(StrictMath.log(0.5d), sequence.getScore());
+  }
+
+  @Test
+  void testListConstructionIsolatesCallerEdits() {
+    final List<String> outcomes = new ArrayList<>(List.of("A"));
+    final Sequence sequence = new Sequence(outcomes);
+    outcomes.clear();
+
+    Assertions.assertEquals(1, sequence.getSize());
+    Assertions.assertEquals("A", sequence.getOutcome(0));
+    Assertions.assertEquals(1d, sequence.getProb(0));
+  }
+
+  @Test
+  void testAppendLeavesSuppliedListUnchanged() {
+    final List<String> outcomes = new ArrayList<>();
+    final Sequence sequence = new Sequence(outcomes);
+    sequence.add("A", 0.25d);
+
+    Assertions.assertTrue(outcomes.isEmpty());
+    Assertions.assertEquals(1, sequence.getSize());
+    Assertions.assertEquals(0.25d, sequence.getProb(0));
+    Assertions.assertEquals(StrictMath.log(0.25d), sequence.getScore());
   }
 
   @Test
