@@ -98,10 +98,9 @@ public class Sequence implements Comparable<Sequence> {
       return true;
 
     if (obj instanceof Sequence other) {
-      double epsilon = 0.0000001;
       return Objects.equals(outcomes, other.outcomes) &&
           Objects.equals(probs, other.probs) &&
-          StrictMath.abs(score - other.score) < epsilon;
+          Double.compare(score, other.score) == 0;
     }
 
     return false;
