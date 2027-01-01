@@ -62,15 +62,37 @@ public class BeamSearch implements SequenceClassificationModel, AutoCloseable {
 
   private final ThreadLocal<CacheState> threadState;
 
+  /** Snapshots of the predicate names and the probabilities they produced. */
+  private record CachedEvaluation(String[] predicates, double[] probabilities) {
+  }
+
   private static final class CacheState {
     private final double[] probs;
     private final double[] tempScores;
-    private final Cache<String[], double[]> cache;
+    private final Cache<String[], CachedEvaluation> cache;
 
     CacheState(int numOutcomes, int cacheSize) {
       this.probs = new double[numOutcomes];
       this.tempScores = new double[numOutcomes];
       this.cache = cacheSize > 0 ? new Cache<>(cacheSize) : null;
+    }
+
+    /** A generator may reuse the same array for different predicate names. */
+    private double[] evaluate(MaxentModel model, String[] contexts) {
+      if (cache == null) {
+        return model.eval(contexts, probs);
+      }
+
+      CachedEvaluation cached = cache.get(contexts);
+      if (cached != null && Arrays.equals(contexts, cached.predicates())) {
+        return cached.probabilities();
+      }
+
+      String[] predicates = contexts == null ? null : contexts.clone();
+      // The model can return the reusable probability buffer.
+      double[] probabilities = model.eval(contexts, probs).clone();
+      cache.put(contexts, new CachedEvaluation(predicates, probabilities));
+      return probabilities;
     }
   }
 
@@ -200,7 +222,9 @@ public class BeamSearch implements SequenceClassificationModel, AutoCloseable {
    *
    * @param size The size of the beam (k).
    * @param model The {@link MaxentModel} for assigning probabilities to the sequence outcomes.
-   * @param cacheSize The capacity of the per-thread contexts cache. Use {@code 0} to disable
+   * @param cacheSize The capacity of the per-thread contexts cache. A cached evaluation is
+   *     reused only if the same array still contains the same predicate names in order.
+   *     Use {@code 0} to disable
    *     only that cache; per-thread score buffers are still allocated so evaluation stays
    *     thread-safe (see {@link CacheState}).
    */
@@ -240,18 +264,7 @@ public class BeamSearch implements SequenceClassificationModel, AutoCloseable {
         final SearchNode top = prev.remove();
         final String[] outcomes = top.outcomes();
         final String[] contexts = cg.getContext(i, sequence, outcomes, context);
-        final double[] scores;
-        if (state.cache != null) {
-          scores = state.cache.computeIfAbsent(contexts, c -> {
-            // eval() writes into state.probs; cache values must be immutable copies for reuse.
-            double[] res = model.eval(c, state.probs);
-            double[] copy = new double[res.length];
-            System.arraycopy(res, 0, copy, 0, res.length);
-            return copy;
-          });
-        } else {
-          scores = model.eval(contexts, state.probs);
-        }
+        final double[] scores = state.evaluate(model, contexts);
 
         // tempScores is a per-thread scratch buffer of length numOutcomes; we sort a copy here so
         // we never mutate `scores` (which may be a cached entry or alias state.probs).

@@ -114,6 +114,43 @@ public class BeamSearchTest {
     }
   }
 
+  @Test
+  void testCachedSequenceWithReusedContextArray() {
+    String[] labels = {"Aa", "BB"};
+    String[] shared = new String[1];
+    BeamSearchContextGenerator<String> generator = (index, input, prior, extra) -> {
+      shared[0] = input[index];
+      return shared;
+    };
+
+    try (BeamSearch search = new BeamSearch(1, new IdentityModel(labels), 2)) {
+      Sequence best = search.bestSequence(labels, null, generator,
+          (index, input, prior, outcome) -> true);
+
+      Assertions.assertEquals(List.of("Aa", "BB"), best.getOutcomes());
+      Assertions.assertArrayEquals(new double[] {0.8d, 0.8d}, best.getProbs());
+    }
+  }
+
+  @Test
+  void testCachedSequenceAfterContextChangesBetweenCalls() {
+    String[] labels = {"Aa", "BB"};
+    String[] shared = {labels[0]};
+    String[] token = {"token"};
+    BeamSearchContextGenerator<String> generator = (index, input, prior, extra) -> shared;
+
+    try (BeamSearch search = new BeamSearch(1, new IdentityModel(labels), 1)) {
+      Sequence first = search.bestSequence(token, null, generator,
+          (index, input, prior, outcome) -> true);
+      shared[0] = labels[1];
+      Sequence second = search.bestSequence(token, null, generator,
+          (index, input, prior, outcome) -> true);
+
+      Assertions.assertEquals("Aa", first.getOutcome(0));
+      Assertions.assertEquals("BB", second.getOutcome(0));
+    }
+  }
+
   /**
    * Tests that beam search does not fail to detect an empty sequence.
    */
