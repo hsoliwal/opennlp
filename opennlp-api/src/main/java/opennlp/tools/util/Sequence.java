@@ -71,15 +71,15 @@ public class Sequence implements Comparable<Sequence> {
   }
 
   /**
-   * Initializes a new {@link Sequence} of outcomes from a list of
-   * {@code outcomes}. The probabilities for each outcome will be
-   * equally initialized to {@link #ONE}.
+   * Copies the supplied outcomes, assigning each a probability of {@code 1}.
+   * Later changes to the list and the sequence are independent.
+   * Further outcomes can be appended using {@link #add(String, double)}.
    *
    * @param outcomes Several existing outcomes used as input.
    */
   public Sequence(List<String> outcomes) {
-    this.outcomes = outcomes;
-    this.probs = Collections.nCopies(outcomes.size(),ONE);
+    this.outcomes = new ArrayList<>(outcomes);
+    this.probs = new ArrayList<>(Collections.nCopies(this.outcomes.size(), ONE));
   }
 
   @Override
