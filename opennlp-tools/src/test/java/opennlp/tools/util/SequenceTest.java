@@ -155,6 +155,59 @@ public class SequenceTest {
     Assertions.assertEquals(StrictMath.log(0.25d), sequence.getScore());
   }
 
+  /**
+   * A permitted zero probability yields negative infinity, not an unequal copy.
+   */
+  @Test
+  void testZeroProbabilityEquality() {
+    Sequence original = new Sequence();
+    original.add("zero", 0d);
+    Sequence copy = new Sequence(original);
+    Sequence independent = new Sequence();
+    independent.add("zero", 0d);
+
+    Assertions.assertEquals(Double.NEGATIVE_INFINITY, original.getScore());
+    Assertions.assertEquals(original, copy);
+    Assertions.assertEquals(copy, independent);
+    Assertions.assertEquals(independent, original);
+    Assertions.assertEquals(original.hashCode(), copy.hashCode());
+    Assertions.assertTrue(java.util.Set.of(original).contains(copy));
+    Assertions.assertEquals(0, original.compareTo(copy));
+  }
+
+  @Test
+  void testExistingNonFiniteScoreEquality() {
+    // These inputs are already accepted by add(); this change does not validate probabilities.
+    for (double probability : new double[] {Double.POSITIVE_INFINITY, Double.NaN, -1d}) {
+      Sequence sequence = new Sequence();
+      sequence.add("value", probability);
+      Sequence copy = new Sequence(sequence);
+      Assertions.assertEquals(0, Double.compare(sequence.getScore(), copy.getScore()));
+      Assertions.assertEquals(sequence, copy);
+      Assertions.assertEquals(copy, sequence);
+      Assertions.assertEquals(sequence.hashCode(), copy.hashCode());
+    }
+  }
+
+  @Test
+  void testFiniteAndDistinctOutcomesEquality() {
+    Sequence first = new Sequence();
+    first.add("A", 0.5d);
+    Sequence same = new Sequence(first);
+    Sequence different = new Sequence();
+    different.add("B", 0.5d);
+    Assertions.assertEquals(first, same);
+    Assertions.assertEquals(first.hashCode(), same.hashCode());
+    Assertions.assertNotEquals(first, different);
+    Assertions.assertEquals(0, first.compareTo(different));
+
+    Sequence plusZero = new Sequence();
+    plusZero.add("A", 0d);
+    Sequence minusZero = new Sequence();
+    minusZero.add("A", -0d);
+    Assertions.assertNotEquals(plusZero, minusZero);
+  }
+
   @Test
   void testListCopy() {
     final Sequence sequence = new Sequence();
