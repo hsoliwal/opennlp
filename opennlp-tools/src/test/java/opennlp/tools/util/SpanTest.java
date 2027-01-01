@@ -297,6 +297,24 @@ public class SpanTest {
   }
 
   @Test
+  void testTrimPreservesProbability() {
+    Span original = new Span(1, 6, "tag", 0.875);
+    Span result = original.trim("x abc y");
+    Assertions.assertEquals(new Span(2, 5, "tag"), result);
+    Assertions.assertEquals(0.875, result.getProb());
+    Assertions.assertSame(result, result.trim("x abc y"));
+  }
+
+  @Test
+  void testTrimWhitespacePreservesProbability() {
+    Span original = new Span(1, 3, 0.625);
+    Span result = original.trim("x  y");
+    Assertions.assertEquals(new Span(1, 1), result);
+    Assertions.assertEquals(0.625, result.getProb());
+    Assertions.assertSame(result, result.trim("x  y"));
+  }
+
+  @Test
   void testTrim() {
     String string1 = "  12 34  ";
     Span span1 = new Span(0, string1.length());
