@@ -297,6 +297,19 @@ public class SpanTest {
   }
 
   @Test
+  void testScoredEmptySpanConvertsToEmptyText() {
+    Span empty = new Span(0, 1, "tag", 0.625).trim(" ");
+    Assertions.assertEquals(0, empty.getStart());
+    Assertions.assertEquals(0, empty.getEnd());
+    Assertions.assertEquals(0, empty.length());
+    Assertions.assertEquals("tag", empty.getType());
+    Span[] spans = {empty};
+    Assertions.assertArrayEquals(new String[]{""}, Span.spansToStrings(spans, " "));
+    Assertions.assertArrayEquals(new String[]{""}, Span.spansToStrings(spans, new String[]{" "}));
+    Assertions.assertEquals(0.625, empty.getProb());
+  }
+
+  @Test
   void testTrimPreservesProbability() {
     Span original = new Span(1, 6, "tag", 0.875);
     Span result = original.trim("x abc y");
