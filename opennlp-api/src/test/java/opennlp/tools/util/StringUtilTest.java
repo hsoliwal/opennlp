@@ -80,6 +80,86 @@ public class StringUtilTest {
     return new String(codePoints, 0, codePoints.length);
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {9, 10, 11, 99, 100})
+  void testMultiDigitEditIndex(int suffixLength) {
+    String suffix = "q".repeat(suffixLength);
+    for (String prefix : List.of("", "9", "8b0")) {
+      String word = prefix + suffix;
+      for (String replacement : List.of("", "7", "0c1")) {
+        String lemma = replacement + suffix;
+        String script = StringUtil.getShortestEditScript(word, lemma);
+        Assertions.assertEquals(lemma, StringUtil.decodeShortestEditScript(word, script),
+            script);
+      }
+    }
+  }
+
+  @Test
+  void testEditScriptDigitPayloadAndAdjacentOperations() {
+    String suffix = "q".repeat(10);
+    Assertions.assertEquals("9" + suffix + "1",
+        StringUtil.decodeShortestEditScript(suffix, "I109I01"));
+    Assertions.assertEquals("8" + suffix + "1",
+        StringUtil.decodeShortestEditScript("9" + suffix, "R1098I01"));
+    Assertions.assertEquals(suffix + "1",
+        StringUtil.decodeShortestEditScript("9" + suffix, "D109I01"));
+  }
+
+  @Test
+  void testSingleDigitEditIndexWithLiteralOperationCharacters() {
+    Assertions.assertEquals("D8ab", StringUtil.decodeShortestEditScript("ab", "I28I3D"));
+    Assertions.assertEquals("DI", StringUtil.decodeShortestEditScript("DR", "R0RI"));
+    Assertions.assertEquals("ab", StringUtil.decodeShortestEditScript("ab", "O"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"D0s", "D1s", "I1x", "I0aD1s"})
+  void testPredictedEditCannotSplitSurrogatePair(String prediction) {
+    String token = "a" + cp(GRINNING_FACE);
+    Assertions.assertEquals(token, StringUtil.decodeShortestEditScript(token, prediction));
+  }
+
+  @Test
+  void testPredictedEditFromAnotherToken() {
+    String prediction = StringUtil.getShortestEditScript("cars", "car");
+    String token = "a" + cp(DESERET_SMALL_BEE);
+    Assertions.assertEquals(token, StringUtil.decodeShortestEditScript(token, prediction));
+    Assertions.assertEquals("car", StringUtil.decodeShortestEditScript("cars", prediction));
+  }
+
+  @Test
+  void testCompleteEditCanInsertAndDeleteSupplementaryCharacter() {
+    String token = "x".repeat(10);
+    String target = cp(GRINNING_FACE) + token;
+    String insert = StringUtil.getShortestEditScript(token, target);
+    String delete = StringUtil.getShortestEditScript(target, token);
+    Assertions.assertEquals(target, StringUtil.decodeShortestEditScript(token, insert));
+    Assertions.assertEquals(token, StringUtil.decodeShortestEditScript(target, delete));
+  }
+
+  @Test
+  void testLevenshteinEmptyPrefixes() {
+    String word = "a" + cp(GRINNING_FACE);
+    int[][] insertions = StringUtil.levenshteinDistance("", word);
+    int[][] deletions = StringUtil.levenshteinDistance(word, "");
+    Assertions.assertArrayEquals(new int[] {0, 1, 2, 3}, insertions[0]);
+    for (int i = 0; i <= word.length(); i++) {
+      Assertions.assertArrayEquals(new int[] {i}, deletions[i]);
+    }
+    Assertions.assertEquals(0, StringUtil.levenshteinDistance("", "")[0][0]);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"abc", "abcdefghij", "abcdefghijk", "012345678901"})
+  void testEditScriptWithEmptyEndpoint(String word) {
+    String insertions = StringUtil.getShortestEditScript("", word);
+    String deletions = StringUtil.getShortestEditScript(word, "");
+    Assertions.assertEquals(word.length() * 3, deletions.length());
+    Assertions.assertEquals("", StringUtil.decodeShortestEditScript(word, deletions));
+    Assertions.assertEquals(word, StringUtil.decodeShortestEditScript("", insertions));
+  }
+
   // -------------------------------------------------------------------------
   // isWhitespace / isUnicodeWhitespace
   // -------------------------------------------------------------------------
@@ -577,6 +657,7 @@ public class StringUtilTest {
 
   @Test
   void testSplitOnWhitespaceFollowsTheWhitespaceMode() {
+    WhitespaceMode.setActive(WhitespaceMode.UNICODE);
     // U+0085 has the White_Space property but is not Character.isWhitespace; U+001C is the
     // reverse. The mode-aware split follows the active mode, the Unicode split does not.
     final String withNel = "a\u0085b";
@@ -591,6 +672,7 @@ public class StringUtilTest {
 
   @Test
   void testSplitOnWhitespaceAgreesWithTheUnicodeSplitInCurrentMode() {
+    WhitespaceMode.setActive(WhitespaceMode.UNICODE);
     final String input = " t0\u2003t1\u0085t2 \u3000 t3\uD801\uDC12 ";
     Assertions.assertArrayEquals(StringUtil.splitOnUnicodeWhitespace(input),
         StringUtil.splitOnWhitespace(input));

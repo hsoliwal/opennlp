@@ -682,6 +682,8 @@ public class StringUtil {
 
   /**
    * Computes the <i>Levenshtein</i> distance of two strings in a matrix.
+   * Row zero counts insertions and column zero counts deletions, even when
+   * one input is empty. Each step operates on one UTF-16 code unit.
    * <p>
    * Based on this
    * <a href="https://en.wikipedia.org/wiki/Levenshtein_distance#Computing_Levenshtein_distance">
@@ -698,12 +700,6 @@ public class StringUtil {
     int cost;
     int[][] distance = new int[wordLength + 1][lemmaLength + 1];
 
-    if (wordLength == 0) {
-      return distance;
-    }
-    if (lemmaLength == 0) {
-      return distance;
-    }
     //fill in the rows of column 0
     for (int i = 0; i <= wordLength; i++) {
       distance[i][0] = i;
@@ -746,6 +742,14 @@ public class StringUtil {
 
     int wordFormLength = n - 1;
     int lemmaLength = m - 1;
+    // Keep full deletions compatible with older single-digit decoders. For a word
+    // longer than ten code units, remove the first remaining unit each time.
+    if (lemmaLength == 0 && wordFormLength > 10) {
+      for (int i = 0; i < wordFormLength; i++) {
+        permutations.append("D0").append(wordForm.charAt(i));
+      }
+      return;
+    }
     while (true) {
 
       if (distance[wordFormLength][lemmaLength] == 0) {
@@ -792,8 +796,52 @@ public class StringUtil {
   }
 
   /**
+   * Finds the end of a decimal edit index. A replacement carries two UTF-16
+   * units and an insertion or deletion carries one. The payload itself can be
+   * numeric, so a run of digits alone does not identify the index.
+   *
+   * <p>Prefer a single-digit index whenever it places the next operation at
+   * the expected boundary. The encoder lowercases its inputs, so its payloads
+   * do not contain the uppercase operation markers.</p>
+   */
+  private static int editIndexEnd(String script, int start, int payloadLength) {
+    int end = start + 1;
+    char first = script.charAt(start);
+    if (first < '1' || first > '9') {
+      return end;
+    }
+    while (script.length() - end > payloadLength) {
+      char next = script.charAt(end + payloadLength);
+      if (next == 'R' || next == 'I' || next == 'D' || next == 'O') {
+        break;
+      }
+      if (!isAsciiDigit(script.charAt(end)) || end - start == 10) {
+        return start + 1;
+      }
+      end++;
+    }
+    if (end - start == 10 && Long.parseLong(script, start, end, 10) > Integer.MAX_VALUE) {
+      return start + 1;
+    }
+    return end;
+  }
+
+  private static boolean hasUnpairedSurrogate(String text) {
+    for (int i = 0; i < text.length();) {
+      int codePoint = text.codePointAt(i);
+      if (isUnpairedSurrogate(codePoint)) {
+        return true;
+      }
+      i += Character.charCount(codePoint);
+    }
+    return false;
+  }
+
+  /**
    * Reads the predicted Shortest Edit Script (SES) by a lemmatizer model and applies the
    * permutations to obtain the lemma from the {@code wordForm}.
+   * A prediction that would leave an unpaired surrogate in a well-formed
+   * token returns the original token.
    *
    * @param wordForm The wordForm as input.
    * @param permutations The permutations predicted by the lemmatizer model.
@@ -815,12 +863,13 @@ public class StringUtil {
       }
       //go to the next permutation letter
       permIndex++;
+      if (nextOperation != 'R' && nextOperation != 'I' && nextOperation != 'D') {
+        continue;
+      }
+      int end = editIndexEnd(permutations, permIndex, nextOperation == 'R' ? 2 : 1);
+      int charIndex = Integer.parseInt(permutations, permIndex, end, 10);
+      permIndex = end;
       if (nextOperation == 'R') {
-        String charAtPerm = Character.toString(permutations.charAt(permIndex));
-        int charIndex = Integer.parseInt(charAtPerm);
-        // go to the next character in the permutation buffer
-        // which is the replacement character
-        permIndex++;
         char replace = permutations.charAt(permIndex);
         //go to the next char in the permutation buffer
         // which is the candidate character
@@ -840,9 +889,6 @@ public class StringUtil {
         permIndex++;
 
       } else if (nextOperation == 'I') {
-        String charAtPerm = Character.toString(permutations.charAt(permIndex));
-        int charIndex = Integer.parseInt(charAtPerm);
-        permIndex++;
         //character to be inserted
         char in = permutations.charAt(permIndex);
 
@@ -857,18 +903,20 @@ public class StringUtil {
         //go to next permutation
         permIndex++;
       } else if (nextOperation == 'D') {
-        String charAtPerm = Character.toString(permutations.charAt(permIndex));
-        int charIndex = Integer.parseInt(charAtPerm);
         if (lemma.length() <= charIndex) {
           return wordForm;
         }
         lemma.deleteCharAt(charIndex);
-        permIndex++;
         // go to next permutation
         permIndex++;
       }
     }
-    return lemma.reverse().toString();
+    // One edit may temporarily split a pair that the next edit completes.
+    String decoded = lemma.reverse().toString();
+    if (hasUnpairedSurrogate(decoded) && !hasUnpairedSurrogate(wordForm)) {
+      return wordForm;
+    }
+    return decoded;
   }
 
   /**

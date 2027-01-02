@@ -145,7 +145,7 @@ public class Span implements Comparable<Span>, Serializable {
   }
 
   /**
-   * @return Retrieves the start of a {@link Span}. Guaranteed to be greater than {@code 0}.
+   * @return Retrieves the start of a {@link Span}. This value may be zero.
    */
   public int getStart() {
     return start;
@@ -156,7 +156,7 @@ public class Span implements Comparable<Span>, Serializable {
    * that the returned index is one past the actual end of the span in the
    * text, or the first element past the end of the span.
    *
-   * @return Retrieves the end of a {@link Span}. Guaranteed to be greater than {@code 0}.
+   * @return Retrieves the end of a {@link Span}. This value may be zero.
    */
   public int getEnd() {
     return end;
@@ -170,7 +170,7 @@ public class Span implements Comparable<Span>, Serializable {
   }
 
   /**
-   * @return Returns the length of a {@link Span}. Guaranteed to be greater than {@code 0}.
+   * @return Returns the length of a {@link Span}. This value may be zero.
    */
   public int length() {
     return end - start;

@@ -33,14 +33,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import opennlp.tools.ResetWhitespaceMode;
 import opennlp.tools.util.Span;
+import opennlp.tools.util.WhitespaceMode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Compares the refactor to a frozen pre-refactor scanner, not to its own shared method. */
+@ResetWhitespaceMode
 class M3TokenizerDifferentialTest {
   private record SpanValue(int start, int end, String type, long probabilityBits) { }
 
@@ -86,7 +91,10 @@ class M3TokenizerDifferentialTest {
       return;
     }
     Outcome expected = outcome(() -> M3BaselineSimpleTokenizer.INSTANCE.tokenizePos(text));
-    assertEquals(expected, outcome(() -> SimpleTokenizer.INSTANCE.tokenizePos(text)));
+    assertEquals(expected, outcome(() -> SimpleTokenizer.INSTANCE.tokenizePos(text)),
+        () -> "mode=" + WhitespaceMode.current() + " keepNewLines="
+            + SimpleTokenizer.INSTANCE.keepNewLines + " UTF-16 units="
+            + Arrays.toString(text.chars().toArray()));
     if (text != null) {
       Composite composite = new Composite(text.substring(0, split), text.substring(split));
       assertEquals(expected, outcome(() -> M3Tokenizers.simpleSpans(composite)));
@@ -94,8 +102,10 @@ class M3TokenizerDifferentialTest {
     }
   }
 
-  @Test
-  void everyUtf16UnitWithClassBoundariesAndBothNewlineSettings() {
+  @ParameterizedTest
+  @EnumSource(WhitespaceMode.class)
+  void everyUtf16UnitWithClassBoundariesAndBothNewlineSettings(WhitespaceMode mode) {
+    WhitespaceMode.setActive(mode);
     synchronized (SimpleTokenizer.INSTANCE) {
       boolean previous = SimpleTokenizer.INSTANCE.keepNewLines;
       try {
@@ -119,6 +129,31 @@ class M3TokenizerDifferentialTest {
       } finally {
         SimpleTokenizer.INSTANCE.setKeepNewLines(previous);
         M3BaselineSimpleTokenizer.INSTANCE.setKeepNewLines(false);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(WhitespaceMode.class)
+  void explicitLineBreakOffsets(WhitespaceMode mode) {
+    WhitespaceMode.setActive(mode);
+    synchronized (SimpleTokenizer.INSTANCE) {
+      boolean previous = SimpleTokenizer.INSTANCE.keepNewLines;
+      try {
+        SimpleTokenizer.INSTANCE.setKeepNewLines(true);
+        for (char unit : new char[] {'\n', '\u000B', '\f', '\r', '\u0085', '\u2028', '\u2029'}) {
+          String text = "A " + unit + unit + "Z";
+          List<Span> expected = mode == WhitespaceMode.UNICODE || unit == '\n' || unit == '\r'
+              ? List.of(new Span(0, 1), new Span(2, 3), new Span(3, 4), new Span(4, 5))
+              : unit == '\u0085'
+                  ? List.of(new Span(0, 1), new Span(2, 4), new Span(4, 5))
+                  : List.of(new Span(0, 1), new Span(4, 5));
+          assertEquals(expected, Arrays.asList(SimpleTokenizer.INSTANCE.tokenizePos(text)));
+          assertEquals(expected, Arrays.asList(M3Tokenizers.simpleSpans(
+              new Composite(text.substring(0, 3), text.substring(3)))));
+        }
+      } finally {
+        SimpleTokenizer.INSTANCE.setKeepNewLines(previous);
       }
     }
   }
