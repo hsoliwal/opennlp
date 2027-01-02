@@ -826,9 +826,22 @@ public class StringUtil {
     return end;
   }
 
+  private static boolean hasUnpairedSurrogate(String text) {
+    for (int i = 0; i < text.length();) {
+      int codePoint = text.codePointAt(i);
+      if (isUnpairedSurrogate(codePoint)) {
+        return true;
+      }
+      i += Character.charCount(codePoint);
+    }
+    return false;
+  }
+
   /**
    * Reads the predicted Shortest Edit Script (SES) by a lemmatizer model and applies the
    * permutations to obtain the lemma from the {@code wordForm}.
+   * A prediction that would leave an unpaired surrogate in a well-formed
+   * token returns the original token.
    *
    * @param wordForm The wordForm as input.
    * @param permutations The permutations predicted by the lemmatizer model.
@@ -898,7 +911,12 @@ public class StringUtil {
         permIndex++;
       }
     }
-    return lemma.reverse().toString();
+    // One edit may temporarily split a pair that the next edit completes.
+    String decoded = lemma.reverse().toString();
+    if (hasUnpairedSurrogate(decoded) && !hasUnpairedSurrogate(wordForm)) {
+      return wordForm;
+    }
+    return decoded;
   }
 
   /**
