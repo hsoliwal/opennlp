@@ -742,7 +742,7 @@ public class StringUtil {
 
     int wordFormLength = n - 1;
     int lemmaLength = m - 1;
-    // The decoder reads a single digit per index. To delete an entire word
+    // Keep full deletions compatible with older single-digit decoders. For a word
     // longer than ten code units, remove the first remaining unit each time.
     if (lemmaLength == 0 && wordFormLength > 10) {
       for (int i = 0; i < wordFormLength; i++) {
@@ -796,6 +796,37 @@ public class StringUtil {
   }
 
   /**
+   * Finds the end of a decimal edit index. A replacement carries two UTF-16
+   * units and an insertion or deletion carries one. The payload itself can be
+   * numeric, so a run of digits alone does not identify the index.
+   *
+   * <p>Prefer a single-digit index whenever it places the next operation at
+   * the expected boundary. The encoder lowercases its inputs, so its payloads
+   * do not contain the uppercase operation markers.</p>
+   */
+  private static int editIndexEnd(String script, int start, int payloadLength) {
+    int end = start + 1;
+    char first = script.charAt(start);
+    if (first < '1' || first > '9') {
+      return end;
+    }
+    while (script.length() - end > payloadLength) {
+      char next = script.charAt(end + payloadLength);
+      if (next == 'R' || next == 'I' || next == 'D' || next == 'O') {
+        break;
+      }
+      if (!isAsciiDigit(script.charAt(end)) || end - start == 10) {
+        return start + 1;
+      }
+      end++;
+    }
+    if (end - start == 10 && Long.parseLong(script, start, end, 10) > Integer.MAX_VALUE) {
+      return start + 1;
+    }
+    return end;
+  }
+
+  /**
    * Reads the predicted Shortest Edit Script (SES) by a lemmatizer model and applies the
    * permutations to obtain the lemma from the {@code wordForm}.
    *
@@ -819,12 +850,13 @@ public class StringUtil {
       }
       //go to the next permutation letter
       permIndex++;
+      if (nextOperation != 'R' && nextOperation != 'I' && nextOperation != 'D') {
+        continue;
+      }
+      int end = editIndexEnd(permutations, permIndex, nextOperation == 'R' ? 2 : 1);
+      int charIndex = Integer.parseInt(permutations, permIndex, end, 10);
+      permIndex = end;
       if (nextOperation == 'R') {
-        String charAtPerm = Character.toString(permutations.charAt(permIndex));
-        int charIndex = Integer.parseInt(charAtPerm);
-        // go to the next character in the permutation buffer
-        // which is the replacement character
-        permIndex++;
         char replace = permutations.charAt(permIndex);
         //go to the next char in the permutation buffer
         // which is the candidate character
@@ -844,9 +876,6 @@ public class StringUtil {
         permIndex++;
 
       } else if (nextOperation == 'I') {
-        String charAtPerm = Character.toString(permutations.charAt(permIndex));
-        int charIndex = Integer.parseInt(charAtPerm);
-        permIndex++;
         //character to be inserted
         char in = permutations.charAt(permIndex);
 
@@ -861,13 +890,10 @@ public class StringUtil {
         //go to next permutation
         permIndex++;
       } else if (nextOperation == 'D') {
-        String charAtPerm = Character.toString(permutations.charAt(permIndex));
-        int charIndex = Integer.parseInt(charAtPerm);
         if (lemma.length() <= charIndex) {
           return wordForm;
         }
         lemma.deleteCharAt(charIndex);
-        permIndex++;
         // go to next permutation
         permIndex++;
       }

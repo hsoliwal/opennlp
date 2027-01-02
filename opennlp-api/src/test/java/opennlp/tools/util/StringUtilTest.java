@@ -80,6 +80,39 @@ public class StringUtilTest {
     return new String(codePoints, 0, codePoints.length);
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {9, 10, 11, 99, 100})
+  void testMultiDigitEditIndex(int suffixLength) {
+    String suffix = "q".repeat(suffixLength);
+    for (String prefix : List.of("", "9", "8b0")) {
+      String word = prefix + suffix;
+      for (String replacement : List.of("", "7", "0c1")) {
+        String lemma = replacement + suffix;
+        String script = StringUtil.getShortestEditScript(word, lemma);
+        Assertions.assertEquals(lemma, StringUtil.decodeShortestEditScript(word, script),
+            script);
+      }
+    }
+  }
+
+  @Test
+  void testEditScriptDigitPayloadAndAdjacentOperations() {
+    String suffix = "q".repeat(10);
+    Assertions.assertEquals("9" + suffix + "1",
+        StringUtil.decodeShortestEditScript(suffix, "I109I01"));
+    Assertions.assertEquals("8" + suffix + "1",
+        StringUtil.decodeShortestEditScript("9" + suffix, "R1098I01"));
+    Assertions.assertEquals(suffix + "1",
+        StringUtil.decodeShortestEditScript("9" + suffix, "D109I01"));
+  }
+
+  @Test
+  void testSingleDigitEditIndexWithLiteralOperationCharacters() {
+    Assertions.assertEquals("D8ab", StringUtil.decodeShortestEditScript("ab", "I28I3D"));
+    Assertions.assertEquals("DI", StringUtil.decodeShortestEditScript("DR", "R0RI"));
+    Assertions.assertEquals("ab", StringUtil.decodeShortestEditScript("ab", "O"));
+  }
+
   @Test
   void testLevenshteinEmptyPrefixes() {
     String word = "a" + cp(GRINNING_FACE);
