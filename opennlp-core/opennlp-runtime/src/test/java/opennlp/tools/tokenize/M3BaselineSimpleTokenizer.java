@@ -30,7 +30,9 @@ import opennlp.tools.util.StringUtil;
  * To obtain an instance of this tokenizer use the static final
  * {@link #INSTANCE} field.
  */
-// Frozen test oracle from 4713d82577dd3e9e48cd9855ccd891c2739324a4; only class identifiers renamed.
+// Independent String scanner from upstream a79e06c57d0f948071edf31f1fb56f9a29bf6a94.
+// The previous 4713d82577dd3e9e48cd9855ccd891c2739324a4 oracle is superseded
+// because upstream changed the line-break semantics; no shared M3 scanner is used.
 class M3BaselineSimpleTokenizer extends AbstractTokenizer {
 
   static class CharacterEnum {
@@ -94,9 +96,9 @@ class M3BaselineSimpleTokenizer extends AbstractTokenizer {
           start = ci;
         }
       }
-      if (keepNewLines && isLineSeparator(c)) {
-        tokens.add(new Span(start, start + 1));
-        start = start + 1;
+      if (keepNewLines && StringUtil.isLineBreak(c)) {
+        tokens.add(new Span(ci, ci + 1));
+        start = ci + 1;
       }
       state = charType;
       pc = c;
@@ -105,10 +107,6 @@ class M3BaselineSimpleTokenizer extends AbstractTokenizer {
       tokens.add(new Span(start, sl));
     }
     return tokens.toArray(new Span[0]);
-  }
-
-  private boolean isLineSeparator(char character) {
-    return character == Character.LINE_SEPARATOR || character == Character.LETTER_NUMBER;
   }
 
 }
